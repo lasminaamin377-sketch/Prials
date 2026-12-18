@@ -28,13 +28,16 @@ jobs:
             echo "gradle: $(gradle --version | grep ^Gradle)"
             echo "ANDROID_HOME=$ANDROID_HOME"
             echo "NDK: ${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-<none>}}"
+            echo "--- isi repo:"
+            ls -la
             ls "$ANDROID_HOME" "$ANDROID_HOME/ndk" 2>&1 | head -30
           } 2>&1 | tee logs/env.log
 
       - name: Kompilasi daemon (NDK clang)
         run: |
           set -o pipefail
-          ./build-daemon.sh 2>&1 | tee logs/daemon.log
+          sed -i 's/\r$//' build-daemon.sh
+          bash build-daemon.sh 2>&1 | tee logs/daemon.log
 
       - name: Build APK
         run: |
@@ -43,16 +46,19 @@ jobs:
 
       - name: Verifikasi APK memuat daemon
         run: |
-          set -o pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           ls -l "$APK" 2>&1 | tee logs/apk.log
-          unzip -l "$APK" | tee -a logs/apk.log | grep -q "lib/arm64-v8a/libalsad.so" \
-            || { echo "E50: libalsad.so tidak ada di APK" | tee -a logs/apk.log; exit 1; }
+          unzip -l "$APK" > logs/apk-list.txt
+          cat logs/apk-list.txt >> logs/apk.log
+          if ! grep -q "lib/arm64-v8a/libalsad.so" logs/apk-list.txt; then
+            echo "E50: libalsad.so tidak ada di APK" | tee -a logs/apk.log
+            exit 1
+          fi
           echo "libalsad.so OK" | tee -a logs/apk.log
 
       - name: Diagnosa error
         if: failure()
-        run: .github/scripts/diagnose.sh logs/*.log
+        run: bash .github/scripts/diagnose.sh logs/*.log
 
       - name: Unggah log
         if: always()
