@@ -1,0 +1,32 @@
+name: extract
+on: workflow_dispatch
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Ekstrak zip ke root repo
+        run: |
+          set -e
+          ZIP=AlsaMgr-project.zip
+          [ -f "$ZIP" ] || { echo "Tidak ada $ZIP di root repo"; ls -la; exit 1; }
+          mkdir /tmp/x
+          unzip -q "$ZIP" -d /tmp/x
+          SRC=/tmp/x/AlsaMgr
+          [ -d "$SRC" ] || SRC=/tmp/x
+          # GITHUB_TOKEN tidak boleh mengubah workflow, jadi build.yml tidak ditimpa
+          rm -rf "$SRC/.github/workflows"
+          cp -a "$SRC"/. .
+          rm -f "$ZIP"
+          find . -name '*.sh' -not -path './.git/*' -exec sed -i 's/\r$//' {} +
+          chmod +x build-daemon.sh .github/scripts/diagnose.sh
+          ls -la
+
+      - name: Commit hasil ekstrak
+        ru
