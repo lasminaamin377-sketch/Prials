@@ -1,0 +1,65 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-34 build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with: { gradle-version: "8.7" }
+
+      - name: Info lingkungan
+        run: |
+          mkdir -p logs
+          {
+            echo "java:   $(java -version 2>&1 | head -1)"
+            echo "gradle: $(gradle --version | grep ^Gradle)"
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "NDK: ${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-<none>}}"
+            ls "$ANDROID_HOME" "$ANDROID_HOME/ndk" 2>&1 | head -30
+          } 2>&1 | tee logs/env.log
+
+      - name: Kompilasi daemon (NDK clang)
+        run: |
+          set -o pipefail
+          ./build-daemon.sh 2>&1 | tee logs/daemon.log
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --stacktrace --warning-mode all 2>&1 | tee logs/gradle.log
+
+      - name: Verifikasi APK memuat daemon
+        run: |
+          set -o pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          ls -l "$APK" 2>&1 | tee logs/apk.log
+          unzip -l "$APK" | tee -a logs/apk.log | grep -q "lib/arm64-v8a/libalsad.so" \
+            || { echo "E50: libalsad.so tidak ada di APK" | tee -a logs/apk.log; exit 1; }
+          echo "libalsad.so OK" | tee -a logs/apk.log
+
+      - name: Diagnosa error
+        if: failure()
+        run: .github/scripts/diagnose.sh logs/*.log
+
+      - name: Unggah log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with: { name: build-logs, path: logs/, if-no-files-found: ignore }
+
+      - name: Unggah APK
+        if: success()
+        uses: actions/upload-artifact@v6
+        with: { name: AlsaMgr-debug, path: app/build/outputs/apk/debug/app-debug.apk }
