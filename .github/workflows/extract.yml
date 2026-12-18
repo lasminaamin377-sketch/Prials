@@ -1,32 +1,74 @@
-name: extract
-on: workflow_dispatch
+name: Extract Project Zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_name:
+        description: "Nama file zip di root repo"
+        required: true
+        default: "AlsaMgr-Pro-Final.zip"
 
 permissions:
-  contents: write
-  actions: write
+  contents: write   # untuk commit hasil ekstrak
+  actions: write    # untuk memicu build.yml
 
 jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Ekstrak zip ke root repo
+      - name: Extract zip ke root repo
+        env:
+          ZIP: ${{ inputs.zip_name }}
         run: |
-          set -e
-          ZIP=AlsaMgr-project.zip
-          [ -f "$ZIP" ] || { echo "Tidak ada $ZIP di root repo"; ls -la; exit 1; }
-          mkdir /tmp/x
-          unzip -q "$ZIP" -d /tmp/x
-          SRC=/tmp/x/AlsaMgr
-          [ -d "$SRC" ] || SRC=/tmp/x
-          # GITHUB_TOKEN tidak boleh mengubah workflow, jadi build.yml tidak ditimpa
-          rm -rf "$SRC/.github/workflows"
-          cp -a "$SRC"/. .
-          rm -f "$ZIP"
-          find . -name '*.sh' -not -path './.git/*' -exec sed -i 's/\r$//' {} +
-          chmod +x build-daemon.sh .github/scripts/diagnose.sh
-          ls -la
+          set -euo pipefail
+          [ -f "$ZIP" ] || { echo "E01: $ZIP tidak ditemukan di root repo"; ls -la; exit 1; }
 
-      - name: Commit hasil ekstrak
-        ru
+          rm -rf /tmp/x && mkdir -p /tmp/x
+          unzip -oq "$ZIP" -d /tmp/x
+
+          # GITHUB_TOKEN tidak boleh mengubah file workflow, jadi .github dari zip dilewati
+          rm -rf /tmp/x/.github
+
+          # Kalau semua isi zip dibungkus satu folder, pakai isi folder itu
+          shopt -s dotglob nullglob
+          items=(/tmp/x/*)
+          if [ ${#items[@]} -eq 1 ] && [ -d "${items[0]}" ]; then
+            src="${items[0]}"
+          else
+            src=/tmp/x
+          fi
+          cp -a "$src"/. .
+
+          # Pastikan file wajib ada
+          for f in build-daemon.sh settings.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml; do
+            [ -e "$f" ] || { echo "E02: $f tidak ada setelah ekstrak"; exit 1; }
+          done
+
+          chmod +x build-daemon.sh
+
+          # Perbaikan namespace manifest (aman dijalankan berulang)
+          sed -i 's#xmlns:android="http://android.com"#xmlns:android="http://schemas.android.com/apk/res/android"#' \
+            app/src/main/AndroidManifest.xml
+
+          # Hapus zip dari repo
+          rm -f "$ZIP"
+
+      - name: Commit dan push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit"
+          else
+            git commit -m "Ekstrak proyek dari zip ke root repo"
+            git push
+          fi
+
+      - name: Picu build APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref "${{ github.ref_name }}"
